@@ -17,8 +17,8 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 dependencies = [
-    "earthengine-api >= 1.5.2",
-    "openet-core >= 0.7.0",
+    "earthengine-api >= 1.7.4",
+    "openet-core >= 0.10.1",
     # "openet-refet-gee >= 0.2.0",
     # "python-dateutil",
 ]

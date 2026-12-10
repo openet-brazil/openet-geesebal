@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 import logging
 import pprint
 
@@ -16,7 +16,7 @@ COLL_ID = 'LANDSAT/LC08/C02/T1_L2'
 SCENE_ID = 'LC08_044033_20170716'
 IMAGE_ID = f'{COLL_ID}/{SCENE_ID}'
 SCENE_TIME = 1500230731090
-SCENE_DT = datetime.fromtimestamp(SCENE_TIME / 1000.0, tz=timezone.utc)
+SCENE_DT = datetime.fromtimestamp(SCENE_TIME / 1000.0, tz=UTC)
 SCENE_DATE = SCENE_DT.strftime('%Y-%m-%d')
 SCENE_DOY = int(SCENE_DT.strftime('%j'))
 SCENE_0UTC_DT = datetime.strptime(SCENE_DATE, '%Y-%m-%d')
@@ -445,18 +445,24 @@ def test_Image_from_method_kwargs():
 @pytest.mark.parametrize(
     'image_id, xy, albedo, emissivity, lst, ndvi, ndwi, savi',
     [
+        # High ET
         [
             'LANDSAT/LC08/C02/T1_L2/LC08_044033_20170716', (-121.5265, 38.74),
             0.0991, 0.9800, 305.9179, 0.8472, -0.7780, 0.4631
         ],
+        # Low ET
         [
             'LANDSAT/LC08/C02/T1_L2/LC08_044033_20170716', (-121.640, 38.788),
             0.1828, 0.9517, 328.2546, 0.1336, -0.2401, 0.0898
         ],
-
+        # Water
+        [
+            'LANDSAT/LC08/C02/T1_L2/LC08_044033_20170716', (-121.136, 38.720),
+            0.0115, 0.9500, 302.4520, 0.0, 0.0, -0.0339
+        ],
     ]
 )
-def test_Image_from_landsat_c2_sr_image_values(
+def test_Image_from_landsat_c2_sr_test_point_image_values(
         image_id, xy, albedo, emissivity, lst, ndvi, ndwi, savi, tol=0.0001
 ):
     """Check the input image values at specific test point locations"""
@@ -470,6 +476,7 @@ def test_Image_from_landsat_c2_sr_image_values(
 
 
 def test_Image_et_values():
+    """Check that an ET value is returned at the test point"""
     output = utils.point_image_value(model.Image.from_image_id(IMAGE_ID).et, TEST_POINT, 30)
     assert output['et'] > 0
 
@@ -477,13 +484,16 @@ def test_Image_et_values():
 @pytest.mark.parametrize(
     'image_id, xy, flag_g, et',
     [
+        # Default G
         ['LANDSAT/LC08/C02/T1_L2/LC08_044033_20170716', (-121.5265, 38.74), 'default', 7.1812],
         ['LANDSAT/LC08/C02/T1_L2/LC08_044033_20170716', (-121.640, 38.788), 'default', 3.8362],
+        ['LANDSAT/LC08/C02/T1_L2/LC08_044033_20170716', (-121.136, 38.720), 'default', 7.4349],
+        # Brazil G
         ['LANDSAT/LC08/C02/T1_L2/LC08_044033_20170716', (-121.5265, 38.74), 'g_brazil', 7.2335],
         ['LANDSAT/LC08/C02/T1_L2/LC08_044033_20170716', (-121.640, 38.788), 'g_brazil', 3.0552],
     ]
 )
-def test_Image_from_landsat_c2_sr_et_values(image_id, xy, et, flag_g, tol=0.0001):
+def test_Image_from_landsat_c2_sr_test_point_et_values(image_id, xy, et, flag_g, tol=0.0001):
     """Check the output ET values at specific test point locations"""
     image = model.Image.from_landsat_c2_sr(image_id, flag_g=flag_g)
     assert abs(utils.point_image_value(image.et, xy)['et'] - et) <= tol

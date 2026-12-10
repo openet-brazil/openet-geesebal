@@ -364,6 +364,8 @@ class Image:
                 output_images.append(self.et.float())
             elif v.lower() == "et_fraction":
                 output_images.append(self.et_fraction.float())
+            elif v.lower() == "et_reference":
+                output_images.append(self.et_reference.float())
             elif v.lower() == "lst":
                 output_images.append(self.lst.float())
             elif v.lower() == "ndvi":
@@ -530,7 +532,7 @@ class Image:
     def mask(self):
         """Mask of all active pixels (based on the final et)"""
 
-        mask = self.et.multiply(0).add(1).updateMask(1).uint8().rename(["mask"])
+        mask = self.et.multiply(0).add(1).uint8().updateMask(1).rename(["mask"])
 
         return mask.set(self._properties)
 
