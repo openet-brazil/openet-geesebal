@@ -57,9 +57,9 @@ def et(
     savi : ee.Image
         Soil-adjusted vegetation index.
     tmin : ee.Image
-        Minimum daily air temperature [K].
+        Minimum daily air temperature [C].
     tmax : ee.Image
-        Maximum daily air temperature [K].
+        Maximum daily air temperature [C].
     tair : ee.Image
         Instantaneous air temperature [C].
     ux : ee.Image
@@ -131,14 +131,13 @@ def et(
         # Daily ney radiation [W m-2]
         rn_24h = radiation_24h(time_start, tmax, tmin, elevation, rs_24h)
 
-        # TODO: Move tair_dem call into lst_correction to better document what
-        #   Tair is used in that function
-        # TODO: Rename this variable to make it more clear this is a daily tmean
-        # Air temperature correction [K]
-        tair_dem = tair_dem_correction(tmin, tmax, elevation)
+        # TODO: Move tmean_dem call into lst_correction to better document what
+        #   air temperature is used in that function
+        # Air temperature correction [C]
+        tmean_dem = tmean_dem_correction(tmin, tmax, elevation)
 
         # Land surface temperature correction [K]
-        lst_dem = lst_correction(lst, elevation, tair_dem, rh, sun_elevation, time_start, coords)
+        lst_dem = lst_correction(lst, elevation, tmean_dem, rh, sun_elevation, time_start, coords)
 
         # Cold pixels
         cold_pixels = cold_pixel(
@@ -179,7 +178,7 @@ def tao_sw(elev, tair, rh, cos_z0):
     elev : ee.Image
         Elevation [m].
     tair : ee.Image
-        Air temperature [Celsius].
+        Air temperature [C].
     rh : ee.Image
         Relative Humidity [%]
     cos_z0 : ee.Number, ee.Image
@@ -272,16 +271,16 @@ def cos_terrain(elev, time_start, coords):
     return cos_zn.rename('cos_zn')
 
 
-def tair_dem_correction(tmin, tmax, elev):
+def tmean_dem_correction(tmin, tmax, elev):
     """
     Correct daily mean air temperature for mountain areas
 
     Parameters
     ----------
     tmin : ee.Image
-        Minimum temperature [Celsius].
+        Minimum temperature [C].
     tmax : ee.Image
-        Maximum temperature [Celsius].
+        Maximum temperature [C].
     elev : ee.Image
         Elevation [m].
 
@@ -300,13 +299,12 @@ def tair_dem_correction(tmin, tmax, elev):
         {'temp': tmax, 'dem': elev, 'alt_meteo': ee.Number(2)}
     )
 
-    tair_dem = tmin_dem.add(tmax_dem).divide(2)
+    tmean_dem = tmin_dem.add(tmax_dem).divide(2)
 
-    return tair_dem.rename('tair_dem')
+    return tmean_dem.rename('tmean_dem')
 
 
-# TODO: Document that this tair is the daily mean Tair from from tair_dem_correction()
-def lst_correction(lst, elev, tair, rh, sun_elevation, time_start, coords):
+def lst_correction(lst, elev, tmean, rh, sun_elevation, time_start, coords):
     """
     Correct declivity and aspect effects from Land Surface Temperature.
 
@@ -316,8 +314,8 @@ def lst_correction(lst, elev, tair, rh, sun_elevation, time_start, coords):
         Land surface temperature [K]
     elev : ee.Image
         Elevation [m].
-    tair : ee.Image
-        Air temperature [Celsius].
+    tmean : ee.Image
+        Daily mean air temperature [C].
     rh : ee.Image
         Relative Humidity [%].
     sun_elevation : ee.Number, ee.Image
@@ -367,7 +365,7 @@ def lst_correction(lst, elev, tair, rh, sun_elevation, time_start, coords):
     cos_zn = cos_terrain(elev, time_start, coords)
 
     # Broad-band atmospheric transmissivity (ASCE-EWRI (2005))
-    tao_sw_img = tao_sw(elev, tair, rh, cos_zn)
+    tao_sw_img = tao_sw(elev, tmean, rh, cos_zn)
 
     # Corrected Land Surface temperature [K] (Zaafar and Farah (2020) Eqn 2)
     lst_dem = lst.expression(
@@ -468,7 +466,7 @@ def radiation_inst(lst, emissivity, albedo, tair, rh, elev, rs_inst, sun_elevati
     albedo : ee.Image
         Albedo.
     tair : ee.Image
-        Air temperature [Celsius].
+        Air temperature [C].
     rh : ee.Image
         Relative Humidity [%].
     elev : ee.Image
@@ -597,9 +595,9 @@ def radiation_24h(time_start, tmax, tmin, elev, rs_24h):
     time_start : ee.Number, int, str
         Date information of the image.
     tmax : ee.Image
-        Maximum air temperature [Celsius].
+        Maximum air temperature [C].
     tmin : ee.Image
-        Minimum air temperature [Celsius].
+        Minimum air temperature [C].
     elev : ee.Image
         Digital Elevation information [m].
     rs_24h : ee.Image

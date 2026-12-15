@@ -36,27 +36,27 @@ def test_cos_terrain(elev, time_start, longitude, latitude, expected, tol=0.0001
         [20, 40, 2000, 17.013],
     ]
 )
-def test_tair_dem_correction(tmin, tmax, elevation, expected, tol=0.0001):
-    output = utils.constant_image_value(model.tair_dem_correction(
+def test_tmean_dem_correction(tmin, tmax, elevation, expected, tol=0.0001):
+    output = utils.constant_image_value(model.tmean_dem_correction(
         tmin=ee.Image.constant(tmin),
         tmax=ee.Image.constant(tmax),
         elev=ee.Image.constant(elevation),
     ))
-    assert abs(output['tair_dem'] - expected) <= tol
+    assert abs(output['tmean_dem'] - expected) <= tol
 
 
 @pytest.mark.parametrize(
-    'lst, elev, tair_dem, rh, sun_elev, time, lon, lat, expected',
+    'lst, elev, tmean_dem, rh, sun_elev, time, lon, lat, expected',
     [
         [305.9179, 3, 30.7470, 17.8512, 64.2794, 1436812419150, -121.5265, 38.74, 305.2573],
         [328.2546, 3, 30.7470, 17.8512, 64.2794, 1436812419150, -121.640, 38.788, 327.5443],
     ]
 )
-def test_lst_correction(lst, elev, tair_dem, rh, sun_elev, time, lon, lat, expected, tol=0.0001):
+def test_lst_correction(lst, elev, tmean_dem, rh, sun_elev, time, lon, lat, expected, tol=0.0001):
     output = utils.constant_image_value(model.lst_correction(
         lst=ee.Image.constant(lst),
         elev=ee.Image.constant(elev),
-        tair=ee.Image.constant(tair_dem),
+        tmean=ee.Image.constant(tmean_dem),
         rh=ee.Image.constant(rh),
         sun_elevation=ee.Number(sun_elev),
         time_start=ee.Number(time),
@@ -244,7 +244,7 @@ def test_hot_pixel(image_id, tair, rh, rs_inst, tfac):
         coords=image.coords, geometry_image=image.geometry, proj=image.proj,
         ndvi_hot=10, lst_hot=20,
     ))
-    pprint.pprint(output)
+    # pprint.pprint(output)
 
     # Check that the values seem reasonable
     assert abs(output['ndvi'] - 0.2) <= 0.2
