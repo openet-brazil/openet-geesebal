@@ -1,4 +1,4 @@
-import datetime
+from datetime import datetime
 
 import ee
 import pytest
@@ -18,10 +18,10 @@ def test_constant_image_value(expected=10.123456789, tol=0.000001):
 @pytest.mark.parametrize(
     'image_id, xy, scale, expected, tol',
     [
-        ['USGS/3DEP/10m', [-106.03249, 37.17777], 30, 2364.169, 0.001],
-        ['USGS/3DEP/10m', [-106.03249, 37.17777], 10, 2364.138, 0.001],
-        ['USGS/3DEP/10m', [-106.03249, 37.17777], 1, 2364.138, 0.001],
-        ['NASA/NASADEM_HGT/001', [-106.03249, 37.17777], 30, 2361, 0.001],
+        ['USGS/SRTMGL1_003', [-106.0325, 37.1778], 30, 2362, 0.001],
+        ['USGS/SRTMGL1_003', [-121.5265, 38.74], 30, 3, 0.001],
+        ['USGS/SRTMGL1_003', [-120.0, 39.0], 30, 1898, 0.001],
+        ['NASA/NASADEM_HGT/001', [-106.0325, 37.1778], 30, 2361, 0.001],
     ]
 )
 def test_point_image_value(image_id, xy, scale, expected, tol):
@@ -34,10 +34,10 @@ def test_point_image_value(image_id, xy, scale, expected, tol):
 @pytest.mark.parametrize(
     'image_id, image_date, xy, scale, expected, tol',
     [
-        ['USGS/3DEP/10m', '2012-04-04', [-106.03249, 37.17777], 30, 2364.169, 0.001],
-        ['USGS/3DEP/10m', '2012-04-04', [-106.03249, 37.17777], 10, 2364.097, 0.001],
-        ['USGS/3DEP/10m', '2012-04-04', [-106.03249, 37.17777], 1, 2364.138, 0.001],
-        ['NASA/NASADEM_HGT/001', '2012-04-04', [-106.03249, 37.17777], 30, 2361, 0.001],
+        ['USGS/SRTMGL1_003', '2012-04-04', [-106.0325, 37.1778], 30, 2362, 0.001],
+        ['USGS/SRTMGL1_003', '2012-04-04', [-121.5265, 38.7399], 30, 3, 0.001],
+        ['USGS/SRTMGL1_003', '2012-04-04', [-120.0, 39.0], 30, 1898, 0.001],
+        ['NASA/NASADEM_HGT/001', '2012-04-04', [-106.0325, 37.1778], 30, 2361, 0.001],
     ]
 )
 def test_point_coll_value(image_id, image_date, xy, scale, expected, tol):
@@ -58,12 +58,25 @@ def test_c_to_k(c=20, k=293.15, tol=0.000001):
 @pytest.mark.parametrize(
     'input, expected',
     [
+        ['2015-07-13T18:33:39', '2015-07-13T00:00:00'],
+        ['2015-07-13T00:00:00', '2015-07-13T00:00:00'],
+
+    ]
+)
+def test_date_0utc(input, expected):
+    assert utils.date_0utc(ee.Date(input)).format().getInfo() == expected
+
+
+@pytest.mark.parametrize(
+    'input, expected',
+    [
         ['2015-07-13T18:33:39', 1436745600000],
         ['2015-07-13T00:00:00', 1436745600000],
+
     ]
 )
 def test_date_to_time_0utc(input, expected):
-    assert utils.getinfo(utils.date_to_time_0utc(ee.Date(input))) == expected
+    assert utils.date_to_time_0utc(ee.Date(input)).getInfo() == expected
 
 
 @pytest.mark.parametrize(
@@ -83,7 +96,8 @@ def test_is_number(input, expected):
 
 
 def test_millis():
-    assert utils.millis(datetime.datetime(2015, 7, 13)) == 1436745600000
+    assert utils.millis(datetime(2015, 7, 13)) == 1436745600000
+    assert utils.millis(datetime(2017, 7, 16)) == 1500163200000
 
 
 def test_valid_date():

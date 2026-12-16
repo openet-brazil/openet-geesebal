@@ -5,6 +5,7 @@ import ee
 import openet.core.common
 
 from openet.geesebal import openet_landsat as landsat
+from openet.geesebal import meteorology as meteorology
 from openet.geesebal import model
 from openet.geesebal import utils
 import warnings
@@ -28,14 +29,14 @@ def lazy_property(fn):
 class Image:
     """Google Earth Engine SEBAL - GEESEBAL for Landsat image"""
 
-    _C2_LST_CORRECT = True  # Enable (True) C2 LST correction to recalculate LST
+    _C2_LST_CORRECT = False  # Enable (True) C2 LST correction to recalculate LST
 
     def __init__(
         self,
         image,
         meteorology_source_inst="NASA/NLDAS/FORA0125_H002",
         meteorology_source_daily="IDAHO_EPSCOR/GRIDMET",
-        elev_source="USGS/SRTMGL1_003",
+        elevation_source="USGS/SRTMGL1_003",
         ndvi_cold=5,
         ndvi_hot=10,
         lst_cold=20,
@@ -48,26 +49,21 @@ class Image:
         ----------
         image : ee.Image
             A "prepped" GEESEBAL input image.
-            Image must have bands:
-                ndvi, lai, savi, lst, emissivity, ndwi, albedo
+            Image must have bands: albedo, emissivity, lst, ndvi, ndwi, savi
             Image must have properties:
                 SUN_ELEVATION, system:id, system:index, system:time_start
         meteorology_source_inst : str, optional
             Instantaneous meteorology source collection ID.
             Collection supported:
-                NLDAS: NASA/NLDAS/FORA0125_H002
-                ERA5: ECMWF/ERA5_LAND/HOURLY
-            Meteorology collection must have bands:
-                tair, ux, rh, rso_inst
+                NLDAS2: NASA/NLDAS/FORA0125_H002
+                ERA5-Land: ECMWF/ERA5_LAND/HOURLY
         meteorology_source_daily : str
             Daily meteorology source collection ID.
             Collection supported:
                 GRIDMET: IDAHO_EPSCOR/GRIDMET
-                ERA5: projects/openet/assets/meteorology/era5land/sa/daily
-            Meteorology collection must have bands:
-                tmmn, tmmx, srad
-        elev_source : str, optional
-            Elevation source image ID.
+                ERA5-Land: projects/openet/assets/meteorology/era5land/sa/daily
+        elevation_source : str, optional
+            Elevation source image ID.  The default is "USGS/SRTMGL1_003".
         ndvi_cold : int, ee.Number, optional
             NDVI Percentile value to determinate cold pixel
         ndvi_hot : int, ee.Number, optional
@@ -89,9 +85,11 @@ class Image:
             et_reference_resample : {'nearest', 'bilinear', 'bicubic', None}
                 Reference ET resampling.  The default is None which is
                 equivalent to nearest neighbor resampling.
-            flag_g: str (optional)
-                Geographic identifier.
+            flag_g: {'default', 'g_brazil'}, optional
+                Geographic identifier for selecting soil heat flux function.
                 Options: 'default' to global and 'g_brazil' to Brazil.
+            landcover_source : str, optional
+                Landcover source image ID.  The default is "USGS/SRTMGL1_003".
 
         Notes
         -----
@@ -116,11 +114,12 @@ class Image:
                           .cat(ee.String(scene_id.get(1))).cat("_")
                           .cat(ee.String(scene_id.get(2)))
         )
+        self.sun_elevation = ee.Number(self.image.get('SUN_ELEVATION'))
 
         # Build WRS2_TILE from the scene_id
         self._wrs2_tile = ee.String("p").cat(self._scene_id.slice(5, 8)).cat("r").cat(self._scene_id.slice(8, 11))
 
-        # Set server side date/time properties using the 'system:time_start'
+        # Set server side date/time properties using the "system:time_start"
         self._date = ee.Date(self._time_start)
         self._year = ee.Number(self._date.get("year"))
         self._month = ee.Number(self._date.get("month"))
@@ -131,7 +130,7 @@ class Image:
         # Model input parameters
         self._meteorology_source_inst = meteorology_source_inst
         self._meteorology_source_daily = meteorology_source_daily
-        self._elev_source = elev_source
+        self._elevation_source = elevation_source
         self._ndvi_cold = ndvi_cold
         self._ndvi_hot = ndvi_hot
         self._lst_cold = lst_cold
@@ -140,7 +139,26 @@ class Image:
         try:
             self.flag_g = kwargs["flag_g"]
         except:
-            self.flag_g = 'g_brazil'
+            self.flag_g = 'default'
+
+        # Landcover parameters (only needed if using Brazil non-crop G function)
+        # if self.flag_g == 'g_brazil':
+        try:
+            self.landcover_source = kwargs["landcover_source"]
+        except:
+            self.landcover_source = None
+        # try:
+        #     self.landcover_band = kwargs["landcover_band"]
+        # except:
+        #     self.landcover_band = None
+        # try:
+        #     self.landcover_ag_classes = kwargs["landcover_ag_classes"]
+        #     if isinstance(self.landcover_ag_classes, str):
+        #         self.landcover_ag_classes = [
+        #             int(c.strip()) for c in self.landcover_ag_classes.split(",") if c.strip()
+        #         ]
+        # except:
+        #     self.landcover_ag_classes = None
 
         # Reference ET parameters
         try:
@@ -163,10 +181,10 @@ class Image:
         # Check reference ET parameters
         if self.et_reference_factor and not utils.is_number(self.et_reference_factor):
             raise ValueError("et_reference_factor must be a number")
-        if self.et_reference_factor and self.et_reference_factor < 0:
+        if self.et_reference_factor and (self.et_reference_factor < 0):
             raise ValueError("et_reference_factor must be greater than zero")
         resample_methods = ["nearest", "bilinear", "bicubic"]
-        if self.et_reference_resample and self.et_reference_resample.lower() not in resample_methods:
+        if self.et_reference_resample and (self.et_reference_resample.lower() not in resample_methods):
             raise ValueError("unsupported et_reference_resample method")
 
         self.geometry = self.image.select(0).geometry()
@@ -180,7 +198,7 @@ class Image:
 
     @classmethod
     def from_image_id(cls, image_id, **kwargs):
-        """Constructs an GEESEBAL Image instance from an image ID
+        """Constructs a GEESEBAL Image instance from an image ID
 
         Parameters
         ----------
@@ -195,18 +213,12 @@ class Image:
         new instance of Image class
         """
 
-        # DEADBEEF - Should the supported image collection IDs and helper
-        # function mappings be set in a property or method of the Image class?
         collection_methods = {
-            'LANDSAT/LT04/C01/T1_SR': 'from_landsat_c1_sr',
-            'LANDSAT/LT05/C01/T1_SR': 'from_landsat_c1_sr',
-            'LANDSAT/LE07/C01/T1_SR': 'from_landsat_c1_sr',
-            'LANDSAT/LC08/C01/T1_SR': 'from_landsat_c1_sr',
-            'LANDSAT/LT04/C02/T1_L2': 'from_landsat_c2_sr',
-            'LANDSAT/LT05/C02/T1_L2': 'from_landsat_c2_sr',
-            'LANDSAT/LE07/C02/T1_L2': 'from_landsat_c2_sr',
-            'LANDSAT/LC08/C02/T1_L2': 'from_landsat_c2_sr',
-            'LANDSAT/LC09/C02/T1_L2': 'from_landsat_c2_sr',
+            "LANDSAT/LT04/C02/T1_L2": "from_landsat_c2_sr",
+            "LANDSAT/LT05/C02/T1_L2": "from_landsat_c2_sr",
+            "LANDSAT/LE07/C02/T1_L2": "from_landsat_c2_sr",
+            "LANDSAT/LC08/C02/T1_L2": "from_landsat_c2_sr",
+            "LANDSAT/LC09/C02/T1_L2": "from_landsat_c2_sr",
         }
 
         try:
@@ -231,7 +243,11 @@ class Image:
         cloudmask_args : dict
             keyword arguments to pass through to cloud mask function
         kwargs : dict
-            Keyword arguments to pass through to Image init function
+            Keyword arguments to pass through to Image init function.
+            c2_lst_correct : boolean, optional
+                Apply the Landsat Collection 2 LST emissivity correction.
+            lst_source : str, optional
+                If lst_source is set, force c2_lst_correct to be False
 
         Returns
         -------
@@ -245,48 +261,32 @@ class Image:
 
         # Rename bands to generic names
         input_bands = ee.Dictionary({
-                "LANDSAT_4": ["SR_B1", "SR_B2", "SR_B3", "SR_B4",
-                              "SR_B5", "SR_B7", "ST_B6", "QA_PIXEL"],
-                "LANDSAT_5": ["SR_B1", "SR_B2", "SR_B3", "SR_B4",
-                              "SR_B5", "SR_B7", "ST_B6", "QA_PIXEL"],
-                "LANDSAT_7": ["SR_B1", "SR_B2", "SR_B3", "SR_B4",
-                              "SR_B5", "SR_B7", "ST_B6", "QA_PIXEL"],
-                "LANDSAT_8": ["SR_B1", "SR_B2", "SR_B3", "SR_B4",
-                              "SR_B5", "SR_B6", "SR_B7", "ST_B10", "QA_PIXEL"],
-                "LANDSAT_9": ["SR_B1", "SR_B2", "SR_B3", "SR_B4",
-                              "SR_B5", "SR_B6", "SR_B7", "ST_B10", "QA_PIXEL"],
+            "LANDSAT_4": ["SR_B1", "SR_B2", "SR_B3", "SR_B4", "SR_B5", "SR_B7"],
+            "LANDSAT_5": ["SR_B1", "SR_B2", "SR_B3", "SR_B4", "SR_B5", "SR_B7"],
+            "LANDSAT_7": ["SR_B1", "SR_B2", "SR_B3", "SR_B4", "SR_B5", "SR_B7"],
+            "LANDSAT_8": ["SR_B1", "SR_B2", "SR_B3", "SR_B4", "SR_B5", "SR_B6", "SR_B7"],
+            "LANDSAT_9": ["SR_B1", "SR_B2", "SR_B3", "SR_B4", "SR_B5", "SR_B6", "SR_B7"],
         })
         output_bands = ee.Dictionary({
-                "LANDSAT_4": ["blue", "green", "red", "nir",
-                              "swir1", "swir2", "lst", "QA_PIXEL"],
-                "LANDSAT_5": ["blue", "green", "red", "nir",
-                              "swir1", "swir2", "lst", "QA_PIXEL"],
-                "LANDSAT_7": ["blue", "green", "red", "nir",
-                              "swir1", "swir2", "lst", "QA_PIXEL"],
-                "LANDSAT_8": ["ultra_blue", "blue", "green", "red", "nir",
-                              "swir1", "swir2", "lst", "QA_PIXEL"],
-                "LANDSAT_9": ["ultra_blue", "blue", "green", "red", "nir",
-                              "swir1", "swir2", "lst", "QA_PIXEL"],
+            "LANDSAT_4": ["blue", "green", "red", "nir", "swir1", "swir2"],
+            "LANDSAT_5": ["blue", "green", "red", "nir", "swir1", "swir2"],
+            "LANDSAT_7": ["blue", "green", "red", "nir", "swir1", "swir2"],
+            "LANDSAT_8": ["ultra_blue", "blue", "green", "red", "nir", "swir1", "swir2"],
+            "LANDSAT_9": ["ultra_blue", "blue", "green", "red", "nir", "swir1", "swir2"],
         })
-        scalars = ee.Dictionary(
-            {
-                "LANDSAT_4": [0.0000275, 0.0000275, 0.0000275, 0.0000275, 
-                              0.0000275, 0.0000275, 0.00341802, 1],
-                "LANDSAT_5": [0.0000275, 0.0000275, 0.0000275, 0.0000275, 
-                              0.0000275, 0.0000275, 0.00341802, 1],
-                "LANDSAT_7": [0.0000275, 0.0000275, 0.0000275, 0.0000275, 
-                              0.0000275, 0.0000275, 0.00341802, 1],
-                "LANDSAT_8": [0.0000275, 0.0000275, 0.0000275, 0.0000275, 0.0000275, 
-                              0.0000275, 0.0000275, 0.00341802, 1],
-                "LANDSAT_9": [0.0000275, 0.0000275, 0.0000275, 0.0000275, 0.0000275,
-                              0.0000275, 0.0000275, 0.00341802, 1],
+        scalars = ee.Dictionary({
+            "LANDSAT_4": [0.0000275] * 6,
+            "LANDSAT_5": [0.0000275] * 6,
+            "LANDSAT_7": [0.0000275] * 6,
+            "LANDSAT_8": [0.0000275] * 7,
+            "LANDSAT_9": [0.0000275] * 7,
         })
         offsets = ee.Dictionary({
-                "LANDSAT_4": [-0.2, -0.2, -0.2, -0.2, -0.2, -0.2, 149.0, 0],
-                "LANDSAT_5": [-0.2, -0.2, -0.2, -0.2, -0.2, -0.2, 149.0, 0],
-                "LANDSAT_7": [-0.2, -0.2, -0.2, -0.2, -0.2, -0.2, 149.0, 0],
-                "LANDSAT_8": [-0.2, -0.2, -0.2, -0.2, -0.2, -0.2, -0.2, 149.0, 0],
-                "LANDSAT_9": [-0.2, -0.2, -0.2, -0.2, -0.2, -0.2, -0.2, 149.0, 0],
+            "LANDSAT_4": [-0.2] * 6,
+            "LANDSAT_5": [-0.2] * 6,
+            "LANDSAT_7": [-0.2] * 6,
+            "LANDSAT_8": [-0.2] * 7,
+            "LANDSAT_9": [-0.2] * 7,
         })
 
         prep_image = (
@@ -297,35 +297,71 @@ class Image:
 
         # CGM - Need to come up with a more robust approach,
         #   but this seems to work for now
-        albedo = ee.Algorithms.If(
+
+        albedo_image = ee.Algorithms.If(
             ee.List(["LANDSAT_8", "LANDSAT_9"]).contains(spacecraft_id),
             landsat.albedo_l89(prep_image),
             landsat.albedo_l457(prep_image),
         )
+        # qa_image = sr_image.select(['QA_PIXEL'])
         cloud_mask = ee.Algorithms.If(
             ee.List(["LANDSAT_8", "LANDSAT_9"]).contains(spacecraft_id),
             landsat.cloud_mask_C2_l89(sr_image),
             landsat.cloud_mask_C2_l457(sr_image),
         )
 
+        # Prep the input LST image
+        # Parse the "lst_source" and "c2_lst_correct" keyword arguments
+        # Force the LST correction flag to False if the LST source parameter is set
+        if ('lst_source' in kwargs.keys()) and kwargs['lst_source']:
+            c2_lst_correct = False
+        elif 'c2_lst_correct' in kwargs.keys():
+            assert isinstance(kwargs['c2_lst_correct'], bool), "selection type must be a boolean"
+            # Remove from kwargs since it is not a valid argument for Image init
+            c2_lst_correct = kwargs.pop('c2_lst_correct')
+        else:
+            c2_lst_correct = cls._C2_LST_CORRECT
+
+        # LST can be built using the corrected emissivity proposed for collection 3,
+        #   read from a separate source, or read from the source level 2 image
+        if c2_lst_correct:
+            lst_image = openet.core.common.landsat_c2_sr_lst_correct(sr_image)
+        elif ('lst_source' in kwargs.keys()) and kwargs['lst_source']:
+            # Use an LST image from a separate LST source collection
+            # Leaving param in kwargs for now so it will be written as an output property
+            # Can't use the LST band as the mask since it may have emissivity holes
+            lst_image = landsat.lst_source_image(
+                lst_source=kwargs['lst_source'], mask_image=sr_image.select(['SR_B3'])
+            )
+        else:
+            lst_bands = ee.Dictionary({
+                'LANDSAT_4': ['ST_B6'],
+                'LANDSAT_5': ['ST_B6'],
+                'LANDSAT_7': ['ST_B6'],
+                'LANDSAT_8': ['ST_B10'],
+                'LANDSAT_9': ['ST_B10'],
+            })
+            lst_image = (
+                sr_image.select(lst_bands.get(spacecraft_id), ['lst'])
+                .multiply(0.00341802).add(149.0)
+            )
+
         # Build the input image
-        # Don't compute LST since it is being provided
         input_image = ee.Image([
-            prep_image.select(["lst"]),
-            landsat.ndvi(prep_image),
-            landsat.lai(prep_image),
-            landsat.savi(prep_image),
+            albedo_image,
             landsat.emissivity(prep_image),
+            lst_image,
+            landsat.ndvi(prep_image),
             landsat.ndwi(prep_image),
-            albedo,
+            landsat.savi(prep_image),
         ])
 
         # Apply the cloud mask and add properties
         input_image = input_image.updateMask(cloud_mask).set({
-                "system:index": sr_image.get("system:index"),
-                "system:time_start": sr_image.get("system:time_start"),
-                "system:id": sr_image.get("system:id"),
-                "SUN_ELEVATION": sr_image.get("SUN_ELEVATION"),
+            "system:index": sr_image.get("system:index"),
+            "system:time_start": sr_image.get("system:time_start"),
+            "system:id": sr_image.get("system:id"),
+            "SUN_ELEVATION": sr_image.get("SUN_ELEVATION"),
         })
 
         # Instantiate the class
@@ -349,11 +385,12 @@ class Image:
                 output_images.append(self.et.float())
             elif v.lower() == "et_fraction":
                 output_images.append(self.et_fraction.float())
+            elif v.lower() == "et_reference":
+                output_images.append(self.et_reference.float())
             elif v.lower() == "lst":
                 output_images.append(self.lst.float())
             elif v.lower() == "ndvi":
                 output_images.append(self.ndvi.float())
-            # CGM - Calculate method must support the mask and time bands
             elif v.lower() == "mask":
                 output_images.append(self.mask)
             elif v.lower() == "time":
@@ -364,67 +401,62 @@ class Image:
         return ee.Image(output_images).set(self._properties)
 
     @lazy_property
-    def ndvi(self):
-
-        return self.image.select(["ndvi"]).set(self._properties)
-
-    @lazy_property
-    def emissivity(self):
-
-        return self.image.select(["emissivity"]).set(self._properties)
-
-    @lazy_property
-    def ndwi(self):
-
-        return self.image.select(["ndwi"]).set(self._properties)
-
-    @lazy_property
-    def lai(self):
-
-        return self.image.select(["lai"]).set(self._properties)
-
-    @lazy_property
-    def albedo(self):
-
-        return self.image.select(["albedo"]).set(self._properties)
-
-    @lazy_property
-    def savi(self):
-
-        return self.image.select(["savi"]).set(self._properties)
-
-    @lazy_property
-    def lst(self):
-
-        return self.image.select(["lst"]).set(self._properties)
-
-    @lazy_property
     def et(self):
 
+        # Meteo source
+        # TODO: Switch these variables to lazy_properties
+        # TODO: Add support for generic image collections
+        # TODO: Add support for other common sources
+        if (self._meteorology_source_inst == "NASA/NLDAS/FORA0125_H002") and \
+                (self._meteorology_source_daily == "IDAHO_EPSCOR/GRIDMET"):
+            tmin, tmax, tair, ux, rh, rs_inst, rs_24h, tfac = meteorology.nldas_gridmet(
+                self._time_start, self._meteorology_source_inst, self._meteorology_source_daily,
+            )
+        elif ((self._meteorology_source_inst == "ECMWF/ERA5_LAND/HOURLY") and
+              ("era5land" in self._meteorology_source_daily.lower() or
+               "era5_land" in self._meteorology_source_daily.lower())):
+            # projects/openet/assets/meteorology/era5land/na/daily
+            # projects/openet/assets/meteorology/era5land/sa/daily
+            # projects/openet/assets/meteorology/era5land/eu/daily
+            # ECMWF/ERA5_LAND/DAILY_AGGR
+            #   Downwelling solar band name is slightly different in this function
+            #   and may not run as is
+            tmin, tmax, tair, ux, rh, rs_inst, rs_24h, tfac = meteorology.era5land(
+                self._time_start, self._meteorology_source_inst, self._meteorology_source_daily,
+            )
+        else:
+            raise Exception("Unsupported meteorology source(s)")
+
         et = model.et(
-            image=self.image,
             ndvi=self.ndvi,
             ndwi=self.ndwi,
             lst=self.lst,
             albedo=self.albedo,
             emissivity=self.emissivity,
             savi=self.savi,
-            meteorology_source_inst=self._meteorology_source_inst,
-            meteorology_source_daily=self._meteorology_source_daily,
-            elev_product=self._elev_source,
+            tmin=tmin,
+            tmax=tmax,
+            tair=tair,
+            ux=ux,
+            rh=rh,
+            rs_inst=rs_inst,
+            rs_24h=rs_24h,
+            tfac=tfac,
+            elevation=self.elevation,
+            coords=self.coords,
+            sun_elevation=self.sun_elevation,
+            time_start=self._time_start,
+            geometry_image=self.geometry,
+            proj=self.proj,
+            flag_g=self.flag_g,
+            crop_mask=self.crop_mask,
             ndvi_cold=self._ndvi_cold,
             ndvi_hot=self._ndvi_hot,
             lst_cold=self._lst_cold,
             lst_hot=self._lst_hot,
-            time_start=self._time_start,
-            geometry_image=self.geometry,
-            proj=self.proj,
-            coords=self.coords,
-            flag_g=self.flag_g,
         )
 
         return et.set(self._properties)
-
 
     @lazy_property
     def et_reference(self):
@@ -443,34 +475,141 @@ class Image:
             )
             et_reference_img = ee.Image(et_reference_coll.first())
             if self.et_reference_resample in ["bilinear", "bicubic"]:
-                et_reference_img = et_reference_img.reproject(self.image.projection()).resample(self.et_reference_resample)
+                et_reference_img = (
+                    et_reference_img
+                    .reproject(self.image.projection())
+                    .resample(self.et_reference_resample)
+                )
         else:
             raise ValueError(f"unsupported et_reference_source: {self.et_reference_source}")
 
         if self.et_reference_factor:
             et_reference_img = et_reference_img.multiply(self.et_reference_factor)
 
-        # Map ETr values directly to the input (i.e. Landsat) image pixels
-        # The benefit of this is the ETr image is now in the same crs as the
-        #   input image.  Not all models may want this though.
-        # Note, doing this will cause the reference ET to be cloud masked.
-        # CGM - Should the output band name match the input ETr band name?
-        return et_reference_img.rename(['et_reference']).set(self._properties)
+        return et_reference_img.rename(["et_reference"]).set(self._properties)
+
+        # # Map ETr values directly to the input (i.e. Landsat) image pixels
+        # # The benefit of this is the ETr image is now in the same crs as the
+        # #   input image.  Not all models may want this though.
+        # # Note, doing this will cause the reference ET to be cloud masked.
+        # return (
+        #     self.ndvi.multiply(0).add(et_reference_img)
+        #     .rename(['et_reference']).set(self._properties)
+        # )
     
     @lazy_property
     def et_fraction(self):
         """Fraction of reference ET (equivalent to the Kc)"""
         return self.et.divide(self.et_reference).rename(["et_fraction"]).set(self._properties)
 
+    @lazy_property
+    def elevation(self):
+
+        # TODO: Add support for elevation image collections or tiles
+        if utils.is_number(self._elevation_source):
+            elev_img = ee.Image.constant(float(self._elevation_source))
+        elif isinstance(self._elevation_source, ee.computedobject.ComputedObject):
+            elev_img = self._elevation_source
+        elif isinstance(self._elevation_source, str):
+            elev_img = ee.Image(self._elevation_source)
+        else:
+            raise ValueError(f"Unsupported elevation_source: {self._elevation_source}\n")
+
+        return elev_img.select([0], ["elevation"])
+
+    @lazy_property
+    def crop_mask(self):
+
+        # The crop_mask is only needed if the custom G function for Brazil is being used
+        #   and is built from the MapBiomas product
+        # Long term there may be support for other G functions
+        #   or applying the Brazil G function using other landcover datasets
+        if utils.is_number(self.landcover_source):
+            crop_mask = ee.Image.constant(int(self.landcover_source))
+        elif self.flag_g.lower() == 'g_brazil':
+            # MapBiomas classification for the image year
+            # There are separate bands for each year named "classification_YYYY"
+            lc_img = ee.Image(
+                'projects/mapbiomas-public/assets/brazil/lulc/collection11/'
+                'mapbiomas_brazil_collection11_coverage_v3'
+            )
+            lc_years = lc_img.bandNames().map(
+                lambda name: ee.Number.parse(ee.String(name).replace('classification_', ''))
+            )
+            lc_year = (
+                ee.Number(self._year)
+                .max(lc_years.reduce(ee.Reducer.min()))
+                .min(lc_years.reduce(ee.Reducer.max()))
+            )
+            lc_band = ee.String('classification_').cat(lc_year.format())
+
+            # TODO: Switch to only being a list of non-zero classes and set zero as default
+            map_classes = ee.List([
+                 1,  3,  4,  5,  6, 49, 10, 11, 12, 32, 29, 50, 14, 15, 18, 19, 39, 20, 40,
+                62, 41, 36, 46, 47, 35, 48,  9, 21, 22, 23, 24, 30, 75, 25, 26, 33, 31, 27
+            ])
+            new_classes = ee.List([
+                 1,  1,  2,  0,  0,  0,  0,  0,  3,  0,  0,  0,  0,  4,  4,  4,  4,  4,  4,
+                 4,  4,  4,  4,  4,  4,  4,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0
+            ])
+            crop_mask = lc_img.select(lc_band).remap(map_classes, new_classes).eq(4)
+        elif self.landcover_source in ['ESA/WorldCover/v100/2020']:
+            landcover_ag_classes = [30, 40, 90]
+            crop_mask = ee.Image(self.landcover_source).remap(
+                landcover_ag_classes, [1] * len(landcover_ag_classes), 0
+            )
+        # elif isinstance(self.landcover_source, str):
+        #     if self.landcover_band:
+        #         crop_mask = ee.Image(self.landcover_source).select([self.landcover_band])
+        #     else:
+        #         crop_mask = ee.Image(self.landcover_source).select([0])
+        #     crop_mask = crop_mask.remap(
+        #         self.landcover_ag_classes, [1] * len(self.landcover_ag_classes), 0
+        #     )
+        else:
+            return None
+            # raise ValueError(f"Unsupported landcover_source: {self.landcover_source}\n")
+
+        return crop_mask.rename('crop_mask').set(self._properties)
+
+    @lazy_property
+    def albedo(self):
+
+        return self.image.select(["albedo"]).set(self._properties)
+
+    @lazy_property
+    def emissivity(self):
+
+        return self.image.select(["emissivity"]).set(self._properties)
+
+    @lazy_property
+    def lst(self):
+
+        return self.image.select(["lst"]).set(self._properties)
+
+    @lazy_property
+    def ndvi(self):
+
+        return self.image.select(["ndvi"]).set(self._properties)
+
+    @lazy_property
+    def ndwi(self):
+
+        return self.image.select(["ndwi"]).set(self._properties)
+
+    @lazy_property
+    def savi(self):
+
+        return self.image.select(["savi"]).set(self._properties)
+
     # CGM - The mask band is currently needed for the time band
     # If the model does not do any additional masking we might be able to
     #   build the mask from the NDVI or QA band instead.
-
     @lazy_property
     def mask(self):
         """Mask of all active pixels (based on the final et)"""
 
-        mask = self.et.multiply(0).add(1).updateMask(1).uint8().rename(['mask'])
+        mask = self.et.multiply(0).add(1).uint8().updateMask(1).rename(["mask"])
 
         return mask.set(self._properties)
 
@@ -481,8 +620,6 @@ class Image:
     def time(self):
         """Return an image of the 0 UTC time (in milliseconds)"""
 
-        time = self.mask \
-            .double().multiply(0).add(utils.date_to_time_0utc(self._date)) \
-            .rename(['time'])
+        time = self.mask.double().multiply(0).add(utils.date_to_time_0utc(self._date)).rename(["time"])
 
         return time.set(self._properties)
