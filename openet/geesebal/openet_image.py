@@ -63,7 +63,7 @@ class Image:
                 GRIDMET: IDAHO_EPSCOR/GRIDMET
                 ERA5-Land: projects/openet/assets/meteorology/era5land/sa/daily
         elevation_source : str, optional
-            Elevation source image ID.
+            Elevation source image ID.  The default is "USGS/SRTMGL1_003".
         ndvi_cold : int, ee.Number, optional
             NDVI Percentile value to determinate cold pixel
         ndvi_hot : int, ee.Number, optional
@@ -85,9 +85,11 @@ class Image:
             et_reference_resample : {'nearest', 'bilinear', 'bicubic', None}
                 Reference ET resampling.  The default is None which is
                 equivalent to nearest neighbor resampling.
-            flag_g: str, optional
-                Geographic identifier.
+            flag_g: {'default', 'g_brazil'}, optional
+                Geographic identifier for selecting soil heat flux function.
                 Options: 'default' to global and 'g_brazil' to Brazil.
+            landcover_source : str, optional
+                Landcover source image ID.  The default is "USGS/SRTMGL1_003".
 
         Notes
         -----
@@ -138,6 +140,25 @@ class Image:
             self.flag_g = kwargs["flag_g"]
         except:
             self.flag_g = 'default'
+
+        # Landcover parameters (only needed if using Brazil non-crop G function)
+        # if self.flag_g == 'g_brazil':
+        try:
+            self.landcover_source = kwargs["landcover_source"]
+        except:
+            self.landcover_source = None
+        # try:
+        #     self.landcover_band = kwargs["landcover_band"]
+        # except:
+        #     self.landcover_band = None
+        # try:
+        #     self.landcover_ag_classes = kwargs["landcover_ag_classes"]
+        #     if isinstance(self.landcover_ag_classes, str):
+        #         self.landcover_ag_classes = [
+        #             int(c.strip()) for c in self.landcover_ag_classes.split(",") if c.strip()
+        #         ]
+        # except:
+        #     self.landcover_ag_classes = None
 
         # Reference ET parameters
         try:
@@ -428,6 +449,7 @@ class Image:
             geometry_image=self.geometry,
             proj=self.proj,
             flag_g=self.flag_g,
+            crop_mask=self.crop_mask,
             ndvi_cold=self._ndvi_cold,
             ndvi_hot=self._ndvi_hot,
             lst_cold=self._lst_cold,
@@ -494,6 +516,61 @@ class Image:
             raise ValueError(f"Unsupported elevation_source: {self._elevation_source}\n")
 
         return elev_img.select([0], ["elevation"])
+
+    @lazy_property
+    def crop_mask(self):
+
+        # The crop_mask is only needed if the custom G function for Brazil is being used
+        #   and is built from the MapBiomas product
+        # Long term there may be support for other G functions
+        #   or applying the Brazil G function using other landcover datasets
+        if utils.is_number(self.landcover_source):
+            crop_mask = ee.Image.constant(int(self.landcover_source))
+        elif self.flag_g.lower() == 'g_brazil':
+            # MapBiomas classification for the image year
+            # There are separate bands for each year named "classification_YYYY"
+            lc_img = ee.Image(
+                'projects/mapbiomas-public/assets/brazil/lulc/collection11/'
+                'mapbiomas_brazil_collection11_coverage_v3'
+            )
+            lc_years = lc_img.bandNames().map(
+                lambda name: ee.Number.parse(ee.String(name).replace('classification_', ''))
+            )
+            lc_year = (
+                ee.Number(self._year)
+                .max(lc_years.reduce(ee.Reducer.min()))
+                .min(lc_years.reduce(ee.Reducer.max()))
+            )
+            lc_band = ee.String('classification_').cat(lc_year.format())
+
+            # TODO: Switch to only being a list of non-zero classes and set zero as default
+            map_classes = ee.List([
+                 1,  3,  4,  5,  6, 49, 10, 11, 12, 32, 29, 50, 14, 15, 18, 19, 39, 20, 40,
+                62, 41, 36, 46, 47, 35, 48,  9, 21, 22, 23, 24, 30, 75, 25, 26, 33, 31, 27
+            ])
+            new_classes = ee.List([
+                 1,  1,  2,  0,  0,  0,  0,  0,  3,  0,  0,  0,  0,  4,  4,  4,  4,  4,  4,
+                 4,  4,  4,  4,  4,  4,  4,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0
+            ])
+            crop_mask = lc_img.select(lc_band).remap(map_classes, new_classes).eq(4)
+        elif self.landcover_source in ['ESA/WorldCover/v100/2020']:
+            landcover_ag_classes = [30, 40, 90]
+            crop_mask = ee.Image(self.landcover_source).remap(
+                landcover_ag_classes, [1] * len(landcover_ag_classes), 0
+            )
+        # elif isinstance(self.landcover_source, str):
+        #     if self.landcover_band:
+        #         crop_mask = ee.Image(self.landcover_source).select([self.landcover_band])
+        #     else:
+        #         crop_mask = ee.Image(self.landcover_source).select([0])
+        #     crop_mask = crop_mask.remap(
+        #         self.landcover_ag_classes, [1] * len(self.landcover_ag_classes), 0
+        #     )
+        else:
+            return None
+            # raise ValueError(f"Unsupported landcover_source: {self.landcover_source}\n")
+
+        return crop_mask.rename('crop_mask').set(self._properties)
 
     @lazy_property
     def albedo(self):

@@ -34,6 +34,7 @@ def et(
     geometry_image,
     proj,
     flag_g='default',
+    crop_mask=None,
     ndvi_cold=5,
     ndvi_hot=10,
     lst_cold=20,
@@ -126,7 +127,7 @@ def et(
         )
 
         # Instantaneous soil heat flux [W m-2]
-        g_inst = soil_heat_flux(rn_inst, ndvi, albedo, lst, ndwi, flag_g, year)
+        g_inst = soil_heat_flux(rn_inst, ndvi, albedo, lst, ndwi, flag_g, crop_mask)
 
         # Daily ney radiation [W m-2]
         rn_24h = radiation_24h(time_start, tmax, tmin, elevation, rs_24h)
@@ -517,7 +518,7 @@ def radiation_inst(lst, emissivity, albedo, tair, rh, elev, rs_inst, sun_elevati
     return rn_inst.rename('rn_inst')
 
 
-def soil_heat_flux(rn, ndvi, albedo, lst, ndwi, flag_g, year):
+def soil_heat_flux(rn, ndvi, albedo, lst, ndwi, flag_g='default', crop_mask=None):
     """
     Instantaneous Soil Heat Flux [W m-2]
 
@@ -535,9 +536,11 @@ def soil_heat_flux(rn, ndvi, albedo, lst, ndwi, flag_g, year):
         Normalized difference water index.
     year: ee.Number, int
         Year.
-    flag_g: str (optional)
-        Geographic identifier. 
+    flag_g: str, optional
+        Geographic identifier for selecting soil heat flux function.
         Options: 'default' to global and 'g_brazil' to Brazil.
+    crop_mask : ee.Image, optional
+        Mask that is true for crop/ag landcovers
 
     Returns
     -------
@@ -550,33 +553,18 @@ def soil_heat_flux(rn, ndvi, albedo, lst, ndwi, flag_g, year):
         {'rn': rn, 'ndvi': ndvi, 'albedo': albedo, 'lst': lst},
     )
 
-    # G global
-    if flag_g == 'default':
+    # Apply region specific G functions
+    if flag_g.lower() == 'default':
+        # G global
         g = g_crop
-
-    # G for Brazil
-    elif flag_g == 'g_brazil':
+    elif (flag_g.lower() == 'g_brazil') and (crop_mask is not None):
+        # G for Brazil
         # Soil heat flux [W m-2] for all classes except croplands (Ruhoff, 2019)
         g_noncrop = rn.expression(
             'rn * lst * (0.015 * albedo) * (1 - 0.8 * (ndvi ** (1/3)))',
             {'rn': rn, 'ndvi': ndvi, 'albedo': albedo, 'lst': lst},
         )
-
-        # TODO: Move landuse processing out of model and into Image,
-        #   Pass in crop or noncrop mask similar to PTJPL, SSEBop, RADET
-        # MapBiomas classification for the image year
-        year_min = 1985
-        year_max = 2025
-        year_condition = ee.Number(year).max(year_min).min(year_max)
-        band = ee.String('classification_').cat(year_condition.format())
-        lc = ee.Image('projects/mapbiomas-public/assets/brazil/lulc/collection11/mapbiomas_brazil_collection11_coverage_v3').select(band)
-        map_classes = ee.List([1, 3, 4, 5, 6, 49, 10, 11, 12, 32, 29, 50, 14, 15, 18, 19, 39, 20, 40, 62, 41, 36, 46, 47, 35, 48, 9, 21, 22, 23, 24, 30, 75, 25, 26, 33, 31, 27])
-        new_classes = ee.List([1, 1, 2, 0, 0,  0,  0,  0,  3,  0,  0,  0,  0,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0])
-        lulc = lc.select(band).remap(map_classes, new_classes)
-        crop = lulc.eq(4)
-
-        g = g_noncrop.where(crop, g_crop)
-
+        g = g_noncrop.where(crop_mask, g_crop)
     else:
         raise ValueError(f"Invalid flag_g: {flag_g}. Use 'default' or 'g_brazil'.")
 

@@ -107,15 +107,19 @@ def test_radiation_inst(
 
 
 @pytest.mark.parametrize(
-    'rn, ndvi, albedo, lst, ndwi, flag_g, expected',
+    'rn, ndvi, albedo, lst, ndwi, flag_g, crop_mask, expected',
     [
-        [718.3466, 0.8472, 0.0991, 305.9179, -0.7780, 'default',  52.8360],
-        [483.1234, 0.1336, 0.1828, 328.2546, -0.2401, 'default', 137.1345],
-        [718.3466, 0.8472, 0.0991, 305.9179, -0.7780, 'g_brazil',  79.3858],
-        [483.1234, 0.1336, 0.1828, 328.2546, -0.2401, 'g_brazil', 257.0073],
+        [718.3466, 0.8472, 0.0991, 305.9179, -0.7780, 'default', 0,  52.8360],
+        [483.1234, 0.1336, 0.1828, 328.2546, -0.2401, 'default', 0, 137.1345],
+        [718.3466, 0.8472, 0.0991, 305.9179, -0.7780, 'default', 1,  52.8360],
+        [483.1234, 0.1336, 0.1828, 328.2546, -0.2401, 'default', 1, 137.1345],
+        [718.3466, 0.8472, 0.0991, 305.9179, -0.7780, 'g_brazil', 0,  79.3858],
+        [483.1234, 0.1336, 0.1828, 328.2546, -0.2401, 'g_brazil', 0, 257.0073],
+        [718.3466, 0.8472, 0.0991, 305.9179, -0.7780, 'g_brazil', 1, 52.8360],
+        [483.1234, 0.1336, 0.1828, 328.2546, -0.2401, 'g_brazil', 1, 137.1345],
     ]
 )
-def test_soil_heat_flux(rn, ndvi, albedo, lst, ndwi, flag_g, expected, tol=0.0001):
+def test_soil_heat_flux(rn, ndvi, albedo, lst, ndwi, flag_g, crop_mask, expected, tol=0.0001):
     output = utils.constant_image_value(model.soil_heat_flux(
         rn=ee.Image.constant(rn),
         ndvi=ee.Image.constant(ndvi),
@@ -123,7 +127,7 @@ def test_soil_heat_flux(rn, ndvi, albedo, lst, ndwi, flag_g, expected, tol=0.000
         lst=ee.Image.constant(lst),
         ndwi=ee.Image.constant(ndwi),
         flag_g=flag_g,
-        year=2020,
+        crop_mask=ee.Image.constant(crop_mask),
     ))
     assert abs(output['g_inst'] - expected) <= tol
 
@@ -236,7 +240,7 @@ def test_hot_pixel(image_id, tair, rh, rs_inst, tfac):
     )
     g = model.soil_heat_flux(
         rn=rn, ndvi=image.ndvi, albedo=image.albedo, lst=image.lst, ndwi=image.ndwi,
-        flag_g='default', year=2017
+        flag_g='default', crop_mask=0
     )
     output = utils.getinfo(model.hot_pixel(
         ndvi=image.ndvi, ndwi=image.ndwi, lst_dem=image.lst, rn=rn, g=g,

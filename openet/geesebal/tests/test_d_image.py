@@ -80,25 +80,23 @@ def default_image_args(
         ndvi=0.5,
         ndwi=-0.1,
         savi=0.5,
-        # meteorology_source_inst='NASA/NLDAS/FORA0125_H002',
-        # meteorology_source_daily='IDAHO_EPSCOR/GRIDMET',
-        # elevation_source='USGS/SRTMGL1_003',
         ndvi_cold=5,
         ndvi_hot=10,
         lst_cold=20,
         lst_hot=20,
         et_reference_source=15,
         et_reference_band='etr',
-        et_reference_factor=0.85,
+        et_reference_factor=1.0,
         et_reference_resample='nearest',
-        ):
+        # meteorology_source_inst='NASA/NLDAS/FORA0125_H002',
+        # meteorology_source_daily='IDAHO_EPSCOR/GRIDMET',
+        # elevation_source='USGS/SRTMGL1_003',
+        # landcover_source='ESA/WorldCover/v100/2020',
+):
     return {
         'image': default_image(
             albedo=albedo, emissivity=emissivity, lst=lst, ndvi=ndvi, ndwi=ndwi, savi=savi
         ),
-        # 'meteorology_source_inst': meteorology_source_inst,
-        # 'meteorology_source_daily': meteorology_source_daily,
-        # 'elevation_source': elevation_source,
         'ndvi_cold': ndvi_cold,
         'ndvi_hot': ndvi_hot,
         'lst_cold': lst_cold,
@@ -107,6 +105,10 @@ def default_image_args(
         'et_reference_band': et_reference_band,
         'et_reference_factor': et_reference_factor,
         'et_reference_resample': et_reference_resample,
+        # 'meteorology_source_inst': meteorology_source_inst,
+        # 'meteorology_source_daily': meteorology_source_daily,
+        # 'elevation_source': elevation_source,
+        # 'landcover_source': landcover_source,
     }
 
 
@@ -117,18 +119,19 @@ def default_image_obj(
         ndvi=0.5,
         ndwi=-0.1,
         savi=0.5,
-        # meteorology_source_inst='NASA/NLDAS/FORA0125_H002',
-        # meteorology_source_daily='IDAHO_EPSCOR/GRIDMET',
-        # elevation_source='USGS/SRTMGL1_003',
         ndvi_cold=5,
         ndvi_hot=10,
         lst_cold=20,
         lst_hot=10,
         et_reference_source=15,
         et_reference_band='etr',
-        et_reference_factor=0.85,
+        et_reference_factor=1.0,
         et_reference_resample='nearest',
-        ):
+        # meteorology_source_inst='NASA/NLDAS/FORA0125_H002',
+        # meteorology_source_daily='IDAHO_EPSCOR/GRIDMET',
+        # elevation_source='USGS/SRTMGL1_003',
+        # landcover_source='ESA/WorldCover/v100/2020',
+):
     return model.Image(**default_image_args(
         albedo=albedo,
         emissivity=emissivity,
@@ -136,9 +139,6 @@ def default_image_obj(
         ndvi=ndvi,
         ndwi=ndwi,
         savi=savi,
-        # meteorology_source_inst=meteorology_source_inst,
-        # meteorology_source_daily=meteorology_source_daily,
-        # elevation_source=elevation_source,
         ndvi_cold=ndvi_cold,
         ndvi_hot=ndvi_hot,
         lst_cold=lst_cold,
@@ -147,6 +147,10 @@ def default_image_obj(
         et_reference_band=et_reference_band,
         et_reference_factor=et_reference_factor,
         et_reference_resample=et_reference_resample,
+        # meteorology_source_inst=meteorology_source_inst,
+        # meteorology_source_daily=meteorology_source_daily,
+        # elevation_source=elevation_source,
+        # landcover_source=landcover_source,
     ))
 
 
@@ -159,10 +163,11 @@ def test_Image_init_default_parameters():
     assert m._ndvi_hot == 10
     assert m._lst_cold == 20
     assert m._lst_hot == 20
-    # assert m._et_reference_source == None
-    # assert m._et_reference_band == None
-    # assert m._et_reference_factor == None
-    # assert m._et_reference_resample == None
+    # assert m._et_reference_source is None
+    # assert m._et_reference_band is None
+    # assert m._et_reference_factor is None
+    # assert m._et_reference_resample is None
+    # assert m._landcover_source is None
 
 
 # CGM - I should write image properties and image bands fixtures
@@ -210,6 +215,58 @@ def test_Image_elevation_source_values(source, xy, expected, tol=0.01):
 def test_Image_elevation_source_exception():
     with pytest.raises(ValueError):
         utils.getinfo(model.Image(default_image(), elevation_source=None).elevation)
+
+
+def test_Image_crop_mask_band_name():
+    # Currently flag_g must be set to g_brazil for the crop_mask to return a value
+    output = utils.getinfo(model.Image(default_image(), flag_g='g_brazil').crop_mask)['bands'][0]['id']
+    assert output == 'crop_mask'
+
+
+@pytest.mark.parametrize(
+    'flag_g, lc_source, xy, expected',
+    [
+        # MapBiomas
+        [
+            'g_brazil',
+            'projects/mapbiomas-public/assets/brazil/lulc/collection11/mapbiomas_brazil_collection11_coverage_v3',
+            [-47.24, -21.935], 1
+        ],
+        [
+            'g_brazil',
+            'projects/mapbiomas-public/assets/brazil/lulc/collection11/mapbiomas_brazil_collection11_coverage_v3',
+            [-65.0, -5.0], 0
+        ],
+        [
+            'g_brazil',
+            'projects/mapbiomas-public/assets/brazil/lulc/collection11/mapbiomas_brazil_collection11_coverage_v3',
+            [-47.255, -21.9], 1
+        ],
+        # ESA WorldCover
+        ['default', 'ESA/WorldCover/v100/2020', [-47.24, -21.935], 1],
+        ['default', 'ESA/WorldCover/v100/2020', [-65.0, -5.0], 0],
+        ['default', 'ESA/WorldCover/v100/2020', [-47.255, -21.9], 0],
+        # Check that setting "g_brazil" automatically switches to MapBiomas source
+        ['g_brazil', 'ESA/WorldCover/v100/2020', [-47.255, -21.9], 1],
+        # Check number and number like inputs
+        ['default', '1', TEST_POINT, 1],
+        ['default', 1, TEST_POINT, 1],
+        ['default', 0, TEST_POINT, 0],
+    ]
+)
+def test_Image_crop_mask_source_values(flag_g, lc_source, xy, expected, tol=0.01):
+    output = utils.point_image_value(
+        model.Image(default_image(), flag_g=flag_g, landcover_source=lc_source).crop_mask, xy
+    )
+    assert abs(output['crop_mask'] - expected) <= tol
+
+
+def test_Image_crop_mask_source_nodata():
+    # Currently crop_mask is set to None if flag_g is not "g_brazil"
+    #   and landcover_source is not a supported string
+    assert utils.getinfo(model.Image(default_image(), landcover_source='').crop_mask) is None
+    assert utils.getinfo(model.Image(default_image(), landcover_source='FOO').crop_mask) is None
+    assert utils.getinfo(model.Image(default_image(), landcover_source=None).crop_mask) is None
 
 
 def test_Image_et_reference_properties():
